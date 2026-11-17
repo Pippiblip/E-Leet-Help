@@ -1,10 +1,6 @@
-# Hiregram
+# E-Leet-Help local MVP
 
-Hiregram is a local-first coding interview review workflow for LeetCode-style submissions. It combines:
-
-- a lightweight browser app for reviewing a solution, comparing it against a rubric, and scheduling follow-up reviews,
-- a Manifest V3 Chrome extension that watches accepted LeetCode submissions, and
-- a Flask API that sends the provided code to a Groq/OpenAI-compatible model and returns a structured analysis.
+A localhost adaptation of the product brief with a compact, Chrome-side-panel-style interface. It provides manual solution analysis, score and complexity comparisons, local history, review scheduling, layered hints, JSON export, and local data deletion.
 
 The repository includes the local MVP app and the separate extension + API implementation described in [LEETCODE_ANALYZER_SPEC.md](./LEETCODE_ANALYZER_SPEC.md). The local web app does not read LeetCode pages directly.
 
