@@ -5,7 +5,7 @@ export const MAX_CODE_CHARS = 20_000;
 export const MAX_MESSAGE_BYTES = 48 * 1024;
 export const ANALYZE_TIMEOUT_MS = 25_000;
 export const SUBMISSION_DETAILS_TIMEOUT_MS = 10_000;
-export const RUBRIC_VERSION = "v1";
+export const RUBRIC_VERSION = "v2";
 
 export const MESSAGE_ANALYZE = "ANALYZE";
 export const PAGE_MESSAGE_SOURCE = "lc-analyzer";

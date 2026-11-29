@@ -78,6 +78,7 @@ export interface AnalyzeRequest extends AnalyzeBody {
 
 export interface AnalyzeResponse {
   rubric_version: string;
+  analysis: string;
   scores: Scores;
   complexity: Complexity;
   suggested: SuggestedApproach;

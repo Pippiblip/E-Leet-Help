@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -18,6 +19,9 @@ class LLMTimeoutError(Exception):
 
 class LLMFailedError(Exception):
     pass
+
+
+_NUMBERED_HINT_STEP = re.compile(r"(?im)^\s*(?:\d+[.)]\s+|step\s+\d+\b)")
 
 
 @dataclass(frozen=True)
@@ -72,6 +76,11 @@ def analyze(request: AnalyzeRequest) -> AnalysisOutcome:
         result = AnalyzeResponse.model_validate_json(text)
     except ValidationError as exc:
         raise LLMFailedError("The provider returned invalid analysis output.") from exc
+
+    if result.hint is not None and (
+        "```" in result.hint or _NUMBERED_HINT_STEP.search(result.hint)
+    ):
+        raise LLMFailedError("The provider returned a hint with code or numbered steps.")
 
     if result.rubric_version != RUBRIC_VERSION:
         raise LLMFailedError("The provider returned an unsupported rubric version.")

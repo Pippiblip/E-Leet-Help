@@ -60,7 +60,9 @@ function body() {
 }
 
 const result = {
-  rubric_version: "v1",
+  rubric_version: "v2",
+  analysis: "The nested scan checks every pair. A hash map can reduce expected time to linear.",
+  analysis: "The nested scan checks every pair. A hash map can reduce expected time to linear.",
   scores: { quality: 7, readability: 8, concept: 6 },
   complexity: { time: "O(n^2)", space: "O(1)" },
   suggested: { approach: "Hash map", time: "O(n)", space: "O(n)" },
@@ -91,7 +93,7 @@ test("service worker uses only the compiled Flask URL and adds install identity"
   assert.equal(requestInit.headers["X-Install-Id"], installId);
   assert.equal(JSON.parse(requestInit.body).install_id, installId);
   assert.equal(response.ok, true);
-  assert.equal(response.data.rubric_version, "v1");
+  assert.equal(response.data.rubric_version, "v2");
 });
 
 test("service worker rejects untrusted senders and malformed messages", async () => {
@@ -117,4 +119,26 @@ test("service worker rejects untrusted senders and malformed messages", async ()
   );
   assert.equal(invalid.ok, false);
   assert.equal(fetchCount, 0);
+});
+
+test("service worker rejects a result without the analysis summary", async () => {
+  const incompleteResult = { ...result };
+  delete incompleteResult.analysis;
+  const worker = installWorker(async () => ({
+    ok: true,
+    status: 200,
+    json: async () => incompleteResult,
+  }));
+  let response;
+  worker.messageListener(
+    { type: "ANALYZE", body: body() },
+    { id: "extension-id", tab: { url: "https://leetcode.com/problems/two-sum/" } },
+    (value) => { response = value; },
+  );
+  for (let i = 0; i < 10 && response === undefined; i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+
+  assert.equal(response.ok, false);
+  assert.equal(response.error.code, "invalid_server_response");
 });

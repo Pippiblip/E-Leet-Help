@@ -68,6 +68,7 @@ function isAnalyzeBody(value: unknown): value is RuntimeAnalyzeMessage["body"] {
 
 function isAnalyzeResponse(value: unknown): value is AnalyzeResponse {
   if (!isRecord(value) || typeof value.rubric_version !== "string"
+    || typeof value.analysis !== "string" || !value.analysis.trim() || value.analysis.length > 1200
     || !isRecord(value.scores) || !isRecord(value.complexity)
     || !isRecord(value.suggested) || !Array.isArray(value.concepts)
     || value.concepts.length > 5

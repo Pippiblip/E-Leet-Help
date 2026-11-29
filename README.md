@@ -91,6 +91,7 @@ Important server behavior:
 
 - It has no persistent database and no CORS policy.
 - It validates JSON payloads, install IDs, code size, and rubric version.
+- After rubric approval, the Groq analysis response includes a concise code-grounded summary, the three scores, current and suggested complexity, concepts, and a low-score hint when needed. The model does not execute submitted code.
 - It enforces per-install and per-IP rate limits.
 - It expects one Gunicorn worker for the default in-memory limiter; use shared storage if you scale beyond one worker.
 - Set `TRUST_PROXY=true` only when the service is behind a trusted reverse proxy.
@@ -124,6 +125,7 @@ npm test
 
 - The server binds to `127.0.0.1` by default. Keep the development service local and do not expose it to the public internet.
 - The browser sends code to `/api/analyze` only after the user submits the analysis form.
+- The extension sends code to Flask only after the user clicks Analyze; Flask then sends it to Groq when `RUBRIC_APPROVED=true`.
 - Provider keys are read server-side and never stored in browser storage. Do not commit `.env` or `server/.env`.
 - Analyses, review dates, settings, and events are stored in the browser’s `localStorage`.
 - Code is omitted by default; enabling code retention affects future analyses.

@@ -3,6 +3,7 @@ import {
   MESSAGE_ANALYZE,
   PAGE_MESSAGE_SOURCE,
   PAGE_MESSAGE_VERSION,
+  RUBRIC_VERSION,
 } from "../shared/constants";
 import type {
   AcceptedPayload,
@@ -80,7 +81,7 @@ function getVerdict(payload: AcceptedPayload): Verdict {
 }
 
 function priorResult(results: StoredResult[], result: StoredResult | null): StoredResult | null {
-  if (!result) return results.filter((item) => item.rubric_version === "v1").at(-1) || null;
+  if (!result) return results.filter((item) => item.rubric_version === RUBRIC_VERSION).at(-1) || null;
   const index = results.findIndex((item) => item.submission_id === result.submission_id);
   if (index < 0) return null;
   for (let cursor = index - 1; cursor >= 0; cursor -= 1) {

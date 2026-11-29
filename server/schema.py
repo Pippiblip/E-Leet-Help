@@ -69,6 +69,7 @@ class Suggested(Complexity):
 
 class AnalyzeResponse(StrictModel):
     rubric_version: Annotated[StrictStr, Field(min_length=1, max_length=20)]
+    analysis: Annotated[StrictStr, Field(min_length=1, max_length=1200)]
     scores: Scores
     complexity: Complexity
     suggested: Suggested

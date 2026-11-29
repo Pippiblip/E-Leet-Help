@@ -4,6 +4,7 @@ import pytest
 
 from server import llm
 from server.app import create_app
+from server.prompts import RUBRIC_VERSION
 from server.schema import AnalyzeResponse
 
 
@@ -35,7 +36,8 @@ def valid_request():
 
 def valid_response():
     return AnalyzeResponse.model_validate({
-        "rubric_version": "v1",
+        "rubric_version": RUBRIC_VERSION,
+        "analysis": "The nested scan checks every pair. A hash map can reduce expected time to linear.",
         "scores": {"quality": 7, "readability": 8, "concept": 6},
         "complexity": {"time": "O(n^2)", "space": "O(1)"},
         "suggested": {
@@ -57,7 +59,7 @@ def client(monkeypatch):
     )
     app = create_app({
         "TESTING": True,
-        "ANTHROPIC_API_KEY": "",
+        "GROQ_API_KEY": "",
         "RUBRIC_APPROVED": True,
         "RATE_PER_INSTALL": "20 per hour;60 per day",
         "RATE_PER_IP": "60 per hour",
@@ -82,8 +84,38 @@ def test_health_and_valid_analysis(client):
     response = post(client)
     assert response.status_code == 200
     assert response.json["scores"]["quality"] == 7
-    assert response.json["rubric_version"] == "v1"
+    assert response.json["rubric_version"] == RUBRIC_VERSION
+    assert response.json["analysis"] == valid_response().analysis
     assert "install_id" not in response.json
+
+
+def test_analysis_route_passes_submission_context_to_llm(client, monkeypatch):
+    observed = []
+
+    def analyze(request):
+        observed.append(request)
+        return llm.AnalysisOutcome(valid_response(), 1200, 180)
+
+    monkeypatch.setattr(llm, "analyze", analyze)
+    payload = valid_request()
+    payload["history"] = [{
+        "submission_id": "2196496369",
+        "scores": {"quality": 6, "readability": 7, "concept": 5},
+        "time_complexity": "O(n log n)",
+        "space_complexity": "O(n)",
+        "rubric_version": RUBRIC_VERSION,
+    }]
+
+    response = post(client, payload)
+
+    assert response.status_code == 200
+    assert len(observed) == 1
+    request = observed[0]
+    assert request.code == payload["code"]
+    assert request.slug == payload["slug"]
+    assert request.lang == payload["lang"]
+    assert request.verdict.status_runtime == payload["verdict"]["status_runtime"]
+    assert request.history[0].submission_id == payload["history"][0]["submission_id"]
 
 
 @pytest.mark.parametrize("mutation", ["missing", "unknown", "invalid_uuid"])
@@ -118,9 +150,16 @@ def test_code_over_configured_limit_is_rejected():
     assert response.json["error"]["code"] == "payload_too_large"
 
 
-def test_rubric_requires_approval(client):
+def test_rubric_requires_approval_before_calling_llm(client, monkeypatch):
     from server.app import create_app as new_app
 
+    calls = []
+
+    def unexpected_analyze(_request):
+        calls.append(True)
+        raise AssertionError("The LLM must not be called before rubric approval.")
+
+    monkeypatch.setattr(llm, "analyze", unexpected_analyze)
     app = new_app({
         "TESTING": True,
         "RUBRIC_APPROVED": False,
@@ -135,6 +174,7 @@ def test_rubric_requires_approval(client):
     )
     assert response.status_code == 503
     assert response.json["error"]["code"] == "rubric_review_required"
+    assert calls == []
 
 
 def test_llm_timeout_is_504(client, monkeypatch):
