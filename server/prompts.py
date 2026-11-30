@@ -1,4 +1,4 @@
-RUBRIC_VERSION = "v2"
+RUBRIC_VERSION = "v3"
 
 # Draft anchors require owner approval before RUBRIC_APPROVED is enabled.
 SYSTEM_PROMPT = """Role and boundaries:
@@ -20,4 +20,4 @@ Use history only to personalize wording when relevant. Do not average scores, ch
 Return a concise hint only when the lowest score is at or below the supplied low-score threshold; otherwise hint must be null. A hint may identify repeated work, a bottleneck, or a fitting data-structure type, but must not give code or numbered steps for implementation. Do not use code fences or numbered procedures in a hint.
 
 Output contract:
-Use the supplied rubric_version. Return only a JSON object matching the supplied response schema, with exactly these top-level fields: rubric_version, analysis, scores, complexity, suggested, concepts, hint. Keep analysis to 1200 characters or fewer. Do not include markdown, commentary, or additional fields. Complexity values must be one of O(1), O(log n), O(n), O(n log n), O(n^2), O(n^3), O(2^n), O(n!), or other."""
+Use the supplied rubric_version. Return only a JSON object matching the supplied response schema, with exactly these top-level fields: rubric_version, analysis, scores, complexity, suggested, concepts, hint. `complexity` must be an object with `time` and `space` fields. `suggested` must be an object with `approach`, `time`, and `space` fields. Keep analysis to 1200 characters or fewer. Do not include markdown, commentary, or additional fields. Complexity values must be one of O(1), O(log n), O(n), O(n log n), O(n^2), O(n^3), O(2^n), O(n!), or other."""

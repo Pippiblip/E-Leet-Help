@@ -223,3 +223,10 @@ def test_wrong_content_type_is_400(client):
     response = client.post("/api/v1/analyze", data="{}", headers={"X-Install-Id": INSTALL_ID})
     assert response.status_code == 400
     assert response.json["error"]["code"] == "bad_request"
+
+
+def test_error_response_includes_request_id_for_log_correlation(client):
+    response = post(client, {**valid_request(), "extra": "not allowed"})
+    assert response.status_code == 400
+    assert response.json["error"]["code"] == "bad_request"
+    assert response.json["request_id"]

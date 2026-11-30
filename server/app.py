@@ -25,11 +25,24 @@ from .schema import AnalyzeRequest, AnalyzeResponse
 
 
 class ApiError(Exception):
+    """A known API failure that is safe to expose to a client."""
+
     def __init__(self, status: int, code: str, message: str) -> None:
         super().__init__(message)
         self.status = status
         self.code = code
         self.message = message
+
+
+ERROR_DETAILS = {
+    "bad_request": "The client sent an unsupported or malformed analysis request.",
+    "payload_too_large": "The request or submitted source exceeded a configured size limit.",
+    "rate_limited": "One of the install or IP request limits was exceeded.",
+    "rubric_review_required": "The server is intentionally refusing analysis until the rubric is approved.",
+    "llm_timeout": "The provider did not finish within the configured timeout.",
+    "llm_failed": "The provider request or returned output could not complete the analysis contract.",
+    "server_error": "An unclassified Flask exception reached the top-level error handler.",
+}
 
 
 def _rate_limits(value: str) -> tuple[str, str]:
@@ -66,16 +79,35 @@ def create_app(overrides: dict | None = None) -> Flask:
 
     @app.errorhandler(RequestEntityTooLarge)
     def too_large(_error):
-        return _error_response(413, "payload_too_large", "The request body is too large.")
+        return _error_response(
+            413,
+            "payload_too_large",
+            "The request body is too large.",
+            detail="Wider request exceeded Flask's MAX_CONTENT_LENGTH before JSON parsing.",
+        )
 
     @app.errorhandler(RateLimitExceeded)
     def rate_limited(_error):
-        return _error_response(429, "rate_limited", "The analysis rate limit was reached. Try again later.")
+        return _error_response(
+            429,
+            "rate_limited",
+            "The analysis rate limit was reached. Try again later.",
+            detail="Check the install/hour, install/day, or IP/hour limiter configuration.",
+        )
 
     @app.errorhandler(Exception)
     def unexpected(_error):
-        current_app.logger.error("Unhandled server error request_id=%s", getattr(request, "request_id", "unknown"))
-        return _error_response(500, "server_error", "The server could not complete the request.")
+        current_app.logger.error(
+            "Unhandled server error request_id=%s exception_type=%s",
+            getattr(request, "request_id", "unknown"),
+            type(_error).__name__,
+        )
+        return _error_response(
+            500,
+            "server_error",
+            "The server could not complete the request.",
+            detail="An unhandled exception escaped the route.",
+        )
 
     @app.post("/api/v1/analyze")
     @limiter.limit(install_hour_limit, key_func=install_key)
@@ -159,6 +191,13 @@ def create_app(overrides: dict | None = None) -> Flask:
         except ApiError as exc:
             status = exc.status
             error_code = exc.code
+            current_app.logger.warning(
+                "Analysis API error request_id=%s status=%d error_code=%s detail=%s",
+                request_id,
+                status,
+                error_code,
+                ERROR_DETAILS.get(error_code, "Known API error."),
+            )
             return _error_response(status, error_code, exc.message)
         finally:
             latency_ms = round((time.monotonic() - started) * 1000)
@@ -181,8 +220,20 @@ def create_app(overrides: dict | None = None) -> Flask:
     return app
 
 
-def _error_response(status: int, code: str, message: str):
-    return jsonify({"error": {"code": code, "message": message}}), status
+def _error_response(status: int, code: str, message: str, detail: str | None = None):
+    request_id = getattr(request, "request_id", None)
+    if detail:
+        current_app.logger.warning(
+            "Request error request_id=%s status=%d error_code=%s detail=%s",
+            request_id or "unknown",
+            status,
+            code,
+            detail,
+        )
+    response = {"error": {"code": code, "message": message}}
+    if request_id:
+        response["request_id"] = request_id
+    return jsonify(response), status
 
 
 app = create_app()

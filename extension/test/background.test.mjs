@@ -60,8 +60,7 @@ function body() {
 }
 
 const result = {
-  rubric_version: "v2",
-  analysis: "The nested scan checks every pair. A hash map can reduce expected time to linear.",
+  rubric_version: "v3",
   analysis: "The nested scan checks every pair. A hash map can reduce expected time to linear.",
   scores: { quality: 7, readability: 8, concept: 6 },
   complexity: { time: "O(n^2)", space: "O(1)" },
@@ -93,7 +92,7 @@ test("service worker uses only the compiled Flask URL and adds install identity"
   assert.equal(requestInit.headers["X-Install-Id"], installId);
   assert.equal(JSON.parse(requestInit.body).install_id, installId);
   assert.equal(response.ok, true);
-  assert.equal(response.data.rubric_version, "v2");
+  assert.equal(response.data.rubric_version, "v3");
 });
 
 test("service worker rejects untrusted senders and malformed messages", async () => {

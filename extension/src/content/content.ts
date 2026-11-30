@@ -258,6 +258,7 @@ async function handleAccepted(message: MessageEvent): Promise<void> {
 async function runAnalysis(accepted: AcceptedPayload | null = currentPayload): Promise<void> {
   const payload = accepted;
   if (!payload || busyIds.has(payload.submission_id)) return;
+  let failureCode = "ANALYSIS_FAILURE";
   busyIds.add(payload.submission_id);
   if (currentPayload?.submission_id !== payload.submission_id) {
     currentPayload = payload;
@@ -308,6 +309,7 @@ async function runAnalysis(accepted: AcceptedPayload | null = currentPayload): P
       body,
     });
     if (!response || !response.ok) {
+      failureCode = response?.error.code || "ANALYSIS_FAILURE";
       throw new Error(response?.error.message || "The analysis request failed.");
     }
     const stored = await saveResult(
@@ -328,6 +330,10 @@ async function runAnalysis(accepted: AcceptedPayload | null = currentPayload): P
   } catch (error) {
     if (currentPayload?.submission_id === payload.submission_id) {
       currentError = error instanceof Error ? error.message : "Analysis failed. Please retry.";
+      if (error instanceof LeetCodeApiError) failureCode = error.code;
+      console.warn(
+        `[Hiregram] stage=analysis_run error_code=${failureCode} detail=content_script_failed`,
+      );
     }
   } finally {
     busyIds.delete(payload.submission_id);

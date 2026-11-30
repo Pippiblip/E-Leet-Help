@@ -21,7 +21,7 @@ def _integer(name: str, default: int) -> int:
 
 class Config:
     GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")
-    LLM_MODEL = os.getenv("LLM_MODEL", "llama-3.3-70b-versatile")
+    LLM_MODEL = os.getenv("LLM_MODEL", "openai/gpt-oss-120b")
     LLM_TIMEOUT_S = min(_integer("LLM_TIMEOUT_S", 18), 18)
     LLM_MAX_TOKENS = _integer("LLM_MAX_TOKENS", 2000)
     MAX_CODE_CHARS = _integer("MAX_CODE_CHARS", 20_000)
