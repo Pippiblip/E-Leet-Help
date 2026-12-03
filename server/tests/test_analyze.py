@@ -1,10 +1,11 @@
+import json
 import logging
 
 import pytest
 
 from server import llm
 from server.app import create_app
-from server.prompts import RUBRIC_VERSION
+from server.scoring.rubric import PROMPT_VERSION, RUBRIC_VERSION
 from server.schema import AnalyzeResponse
 
 
@@ -35,18 +36,54 @@ def valid_request():
 
 
 def valid_response():
+    def dimension(value):
+        return {
+            "value": value,
+            "base": 8,
+            "ledger": [],
+            "strengths": [],
+            "adjustments": [{"name": "fixture", "effect": value - 8}],
+            "confidence": "provisional",
+            "reason": "No verified rubric findings or strengths.",
+            "evidence": [],
+        }
+
     return AnalyzeResponse.model_validate({
         "rubric_version": RUBRIC_VERSION,
+        "prompt_version": PROMPT_VERSION,
+        "model": "test/model",
+        "ladder_version": "a" * 64,
         "analysis": "The nested scan checks every pair. A hash map can reduce expected time to linear.",
-        "scores": {"quality": 7, "readability": 8, "concept": 6},
-        "complexity": {"time": "O(n^2)", "space": "O(1)"},
+        "scores": {
+            "quality": dimension(7),
+            "readability": dimension(8),
+            "concept": dimension(6),
+        },
+        "complexity": {
+            "time": "O(n^2)",
+            "space": "O(1)",
+            "label": "llm_only",
+            "rung": None,
+            "confidence": "provisional",
+        },
         "suggested": {
             "approach": "Single pass with a hash map",
             "time": "O(n)",
             "space": "O(n)",
         },
-        "concepts": ["Hash Table", "Complement lookup"],
+        "concepts": [
+            {"name": "Hash Table", "why": "Stores previous values.", "patternTag": "hash-map"},
+        ],
+        "recommendations": [],
+        "hints": {"repeatedWork": None, "bottleneck": None, "structure": None},
         "hint": None,
+        "deltas": {},
+        "validation": {
+            "dropped_findings": 0,
+            "finding_candidates": 0,
+            "judge_calls": 1,
+            "complexity_escalated": False,
+        },
     })
 
 
@@ -61,6 +98,7 @@ def client(monkeypatch):
         "TESTING": True,
         "GROQ_API_KEY": "",
         "RUBRIC_APPROVED": True,
+        "SCORING_GATES_PASSED": True,
         "RATE_PER_INSTALL": "20 per hour;60 per day",
         "RATE_PER_IP": "60 per hour",
         "RATELIMIT_STORAGE_URI": "memory://",
@@ -83,7 +121,7 @@ def test_health_and_valid_analysis(client):
 
     response = post(client)
     assert response.status_code == 200
-    assert response.json["scores"]["quality"] == 7
+    assert response.json["scores"]["quality"]["value"] == 7
     assert response.json["rubric_version"] == RUBRIC_VERSION
     assert response.json["analysis"] == valid_response().analysis
     assert "install_id" not in response.json
@@ -136,6 +174,7 @@ def test_code_over_configured_limit_is_rejected():
     app = create_app({
         "TESTING": True,
         "RUBRIC_APPROVED": True,
+        "SCORING_GATES_PASSED": True,
         "MAX_CODE_CHARS": 8,
         "RATE_PER_INSTALL": "20 per hour;60 per day",
         "RATE_PER_IP": "60 per hour",
@@ -163,6 +202,7 @@ def test_rubric_requires_approval_before_calling_llm(client, monkeypatch):
     app = new_app({
         "TESTING": True,
         "RUBRIC_APPROVED": False,
+        "SCORING_GATES_PASSED": False,
         "RATE_PER_INSTALL": "20 per hour;60 per day",
         "RATE_PER_IP": "60 per hour",
         "RATELIMIT_STORAGE_URI": "memory://",
@@ -174,6 +214,30 @@ def test_rubric_requires_approval_before_calling_llm(client, monkeypatch):
     )
     assert response.status_code == 503
     assert response.json["error"]["code"] == "rubric_review_required"
+    assert calls == []
+
+
+def test_rubric_approval_cannot_bypass_unpassed_gates(client, monkeypatch):
+    from server.app import create_app as new_app
+
+    calls = []
+    monkeypatch.setattr(llm, "analyze", lambda _request: calls.append(True))
+    app = new_app({
+        "TESTING": True,
+        "RUBRIC_APPROVED": True,
+        "SCORING_GATES_PASSED": False,
+        "RATE_PER_INSTALL": "20 per hour;60 per day",
+        "RATE_PER_IP": "60 per hour",
+        "RATELIMIT_STORAGE_URI": "memory://",
+    })
+
+    response = app.test_client().post(
+        "/api/v1/analyze",
+        json=valid_request(),
+        headers=headers(),
+    )
+
+    assert response.status_code == 503
     assert calls == []
 
 
@@ -217,6 +281,33 @@ def test_logs_never_include_submitted_code(client, caplog):
     assert response.status_code == 200
     assert "SECRET_SOURCE_CODE_DO_NOT_LOG" not in caplog.text
     assert "code_chars=" in caplog.text
+
+
+def test_analysis_logs_verbose_redacted_lifecycle(client, caplog):
+    assert client.application.logger.level == logging.INFO
+    payload = valid_request()
+    payload["code"] = "PRIVATE_SUBMITTED_SOURCE"
+
+    with caplog.at_level(logging.INFO):
+        response = post(client, payload)
+
+    assert response.status_code == 200
+    events = [
+        json.loads(record.getMessage())
+        for record in caplog.records
+        if record.getMessage().startswith("{")
+    ]
+    event_names = {event["event"] for event in events}
+    assert {
+        "analysis.request_received",
+        "analysis.request_validated",
+        "analysis.started",
+        "analysis.validated",
+        "analysis.finished",
+        "analysis.response_prepared",
+    } <= event_names
+    assert len({event["request_id"] for event in events}) == 1
+    assert "PRIVATE_SUBMITTED_SOURCE" not in caplog.text
 
 
 def test_wrong_content_type_is_400(client):
