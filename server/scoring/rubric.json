@@ -1,0 +1,45 @@
+{
+  "version": "v4",
+  "checks": [
+    {"id": "Q1", "dim": "quality", "sev": 2, "src": "L", "fail_when": "same value recomputed (non-asymptotic)", "version": "v4"},
+    {"id": "Q2", "dim": "quality", "sev": 2, "src": "L", "fail_when": "special-case branch already covered by main logic", "version": "v4"},
+    {"id": "Q3", "dim": "quality", "sev": 2, "src": "L", "fail_when": "flag, variable, or container derivable from other state", "version": "v4"},
+    {"id": "Q4", "dim": "quality", "sev": 2, "src": "L", "fail_when": "at least three lines of logic duplicated", "version": "v4"},
+    {"id": "Q5", "dim": "quality", "sev": 1, "src": "L", "fail_when": "function exceeds 30 SLOC while mixing at least two separable jobs", "version": "v4"},
+    {"id": "Q6", "dim": "quality", "sev": 1, "src": "S", "fail_when": "unused, unreachable, or commented-out code; debug output", "version": "v4"},
+    {"id": "Q7", "dim": "quality", "sev": 2, "src": "SL", "fail_when": "mutable global, static, or class state leaks across calls", "version": "v4"},
+    {"id": "Q8", "dim": "quality", "sev": 1, "src": "L", "fail_when": "unneeded input mutation", "version": "v4"},
+    {"id": "Q9", "dim": "quality", "sev": 1, "src": "L", "fail_when": "hand-rolled standard-library facility", "version": "v4"},
+    {"id": "Q10", "dim": "quality", "sev": 1, "src": "SL", "fail_when": "overflow-prone midpoint or product; mutable default argument", "version": "v4"},
+    {"id": "R1", "dim": "readability", "sev": 2, "src": "L", "fail_when": "name hides role; signature names and i j k l r n m x y dp exempt", "version": "v4"},
+    {"id": "R2", "dim": "readability", "sev": 3, "src": "L", "fail_when": "name contradicts content", "version": "v4"},
+    {"id": "R3", "dim": "readability", "sev": 2, "src": "S", "fail_when": "cognitive complexity 16 through 25 per function; severity 3 above 25", "version": "v4"},
+    {"id": "R4", "dim": "readability", "sev": 1, "src": "L", "fail_when": "nesting removable by guard clause or continue", "version": "v4"},
+    {"id": "R5", "dim": "readability", "sev": 1, "src": "L", "fail_when": "nested ternary, side effect in condition, or at least three mixed boolean operations", "version": "v4"},
+    {"id": "R6", "dim": "readability", "sev": 1, "src": "SL", "fail_when": "unexplained literal; exempt -1 0 1 2 and evident domain sizes", "version": "v4"},
+    {"id": "R7", "dim": "readability", "sev": 1, "src": "S", "fail_when": "mixed naming convention excluding signatures, or inconsistent indentation", "version": "v4"},
+    {"id": "R8", "dim": "readability", "sev": 1, "src": "S", "fail_when": "function exceeds 50 SLOC", "version": "v4"},
+    {"id": "C1", "dim": "concept", "sev": 2, "src": "L", "fail_when": "structure makes dominant operation costlier than an available structure", "version": "v4"},
+    {"id": "C2", "dim": "concept", "sev": 2, "src": "SL", "fail_when": "hidden linear cost in a loop: list membership, index, slice, string concatenation, substring, erase, or pass by value", "version": "v4"},
+    {"id": "C3", "dim": "concept", "sev": 1, "src": "L", "fail_when": "more auxiliary space than the technique needs", "version": "v4"},
+    {"id": "C4", "dim": "concept", "sev": 1, "src": "L", "fail_when": "removable sort, pass, or conversion", "version": "v4"},
+    {"id": "C5", "dim": "concept", "sev": 2, "src": "L", "fail_when": "heavier technique than the problem needs", "version": "v4"}
+  ],
+  "strengths": {
+    "quality": ["QS1", "QS2", "QS3"],
+    "readability": ["RS1", "RS2", "RS3"],
+    "concept": ["CS1", "CS2", "CS3"]
+  },
+  "strength_definitions": {
+    "QS1": "one clear invariant",
+    "QS2": "minimal state",
+    "QS3": "edge cases fall out of the main logic",
+    "RS1": "names state intent",
+    "RS2": "reads top-down",
+    "RS3": "flat control flow",
+    "CS1": "exploits the key problem property",
+    "CS2": "avoids revisiting elements",
+    "CS3": "fits data structure to the dominant operation"
+  },
+  "exclusive_pairs": [["C2", "Q1"], ["C4", "Q1"], ["C3", "Q3"], ["R3", "R4"], ["R8", "Q5"]]
+}

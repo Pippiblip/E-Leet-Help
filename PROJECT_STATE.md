@@ -1,6 +1,6 @@
 # Project state and handoff log
 
-Last reviewed: 2026-11-30
+Last reviewed: 2026-12-03
 
 ## How to use this file
 
@@ -31,8 +31,10 @@ pages. Do not conflate its API or storage with the extension's.
   retention, score/complexity/concept views, history, review queue, layered
   hints, settings, JSON export, delete-all, sample preview, and local persistence.
 - Flask API: request/schema and size validation, install/IP rate limits, rubric
-  approval gate, Groq provider adapter, normalized output validation, and safe
-  error responses.
+  approval gate, OpenAI-compatible provider adapter (Groq defaults), normalized
+  output validation, safe error responses, and correlated structured INFO
+  diagnostics for analysis requests, scoring stages, provider calls, and
+  response preparation. Diagnostics omit source, prompts, and model output.
 - Extension: fetch-response hook for submitted/judged submissions, Accepted-only
   allowlisted messages, numeric/string submission-ID handling, current `/v2/check/`
   path support, click-triggered submission-details retrieval, local result/review
@@ -57,11 +59,48 @@ pages. Do not conflate its API or storage with the extension's.
 - In a later Analyze flow, the request reached Flask and Groq rejected the
   response schema. The extension's LeetCode fetch advanced in that run, but
   its exact GraphQL request remains uncaptured.
-- The current task is on `feat/validate-leetcode-e3`. Do not change the E3
-  query, ID type, or CSRF behavior without evidence that the extension's own
-  request needs a change.
+- E3 work was done on `feat/validate-leetcode-e3`. Do not change the E3 query,
+  ID type, or CSRF behavior without evidence that the extension's own request
+  needs a change.
 - Live end-to-end checks, production deployment, and product-policy/privacy
   review remain outstanding.
+
+### Scoring specification status
+
+The scoring implementation is on `feat-fix/scoring-spec`; changes remain
+uncommitted. `SCORING_SPEC.md` was pre-existing and remains untracked; do not
+stage it with implementation changes.
+
+Implemented so far:
+
+- Server scoring core: versioned rubric, static analysis for Python/C++/Java,
+  per-slug ladder generation/cache/validation, structured judge, evidence
+  verification, score ledger/math, response composition, and result caching.
+- API and extension migration to nested per-dimension scores, including schema
+  validation, ledger display, recommendations, concepts, hints, quote-retention
+  preference, legacy score handling, and review scheduling.
+- F5 phase 1/3: extension-local review scheduling follows the explicit score
+  threshold and fixed 1/3/7/21-day ladder regardless of score confidence.
+  Panel UI and end-to-end/privacy checks are not part of this phase.
+- Provider controls: OpenAI-compatible configuration, structured output,
+  token/input limits, shared deadline, serialized calls, and rate-limit retry.
+- Golden/metamorphic test harness: live-only five-run gates, resumable progress,
+  metrics, mutations, and progress fingerprints. Resume rejects results when
+  labels, rubric, prompt, model, or provider URL differ.
+- Updated `API design.md` to document the Flask scoring contract.
+
+Not complete:
+
+- Ten problem-specific ladder override slugs were not supplied; override files
+  have not been invented.
+- The 40-sample human gold set is absent. The spec requires 10 problems ×
+  `brute`, `acceptable`, `clean`, and `interview_grade`, with labels recorded
+  before model output. The agent must not create those labels.
+- Golden and metamorphic gates have not run against that gold set. Keep
+  `SCORING_GATES_PASSED` false and rubric approval disabled until gates pass.
+- Weight fitting after 150 human-labeled samples remains unimplemented.
+- Scoring work is not fully complete. Do not commit under the original
+  all-steps-before-commit condition.
 
 ### Worktree caution at review time
 
@@ -74,24 +113,98 @@ explicitly asks.
 
 ## Next work
 
-1. Restart Flask and run Analyze once to verify whether strict JSON Schema
-   resolves the latest Groq `invalid_schema` rejection. Do not share keys,
-   source code, or provider response bodies.
-2. If changing E3 later, capture the exact extension-triggered GraphQL request;
-   do not infer its shape from LeetCode's page-load query.
-3. Open the branch PR after commit; do not claim live Groq validation.
+1. Restart Flask and run Analyze once to confirm structured INFO diagnostics
+   appear in the server terminal. Logs stop at response preparation; they do
+   not confirm extension receipt or UI rendering.
+2. Complete F5 phase 2/3 (panel UI), then phase 3/3 (end-to-end and privacy
+   checks); phase 1 is complete and verified.
+3. Supply intended slugs for the 10 ladder overrides.
+4. Create and review the 40 human-labeled gold samples using the schema in
+   `server/tests/golden/run.py`; labels must predate model output.
+5. Run `python -m server.tests.golden.run --live` with five runs after labels
+   and overrides are ready. Fix failures, rerun gates, and only then enable
+   rubric approval and scoring gates.
+6. Implement weight fitting only after at least 150 human-labeled samples, then
+   rerun the gates.
+7. Preserve the original commit condition: no commit until all intended spec
+   steps are complete and validated.
+8. F6 is paused at the user's request. Resume only after the user creates the
+   current PR and asks to continue.
 
 ## Validation baseline
 
-Commands run on 2026-11-29:
+Latest scoring validation run on 2026-12-02:
 
-- `npm test` — passed, 11 tests.
+- `python -m pytest server\tests -q` — passed, 56 tests. Existing pytest
+  asyncio/AnyIO deprecation warnings remain.
 - `npm --prefix extension run typecheck` — passed.
 - `npm --prefix extension test` — passed, 7 tests; rebuilds the extension.
-- `python -m pytest server\tests -q` — passed, 18 tests. Pytest emitted an
-  existing `pytest-asyncio` fixture-loop-scope deprecation warning.
+- `npm test` — passed, 11 tests.
+- `git diff --check` — passed.
+- No live provider/golden run: labels and override slugs are missing.
+- 2026-12-03 logging verification: `server\tests\test_analyze.py` passed 15
+  tests; provider diagnostics tests passed 3; Python compile and
+  `git diff --check` passed. Full server suite: 70 passed, 2 existing scoring
+  expectation failures (`test_pipeline_runs_directly_with_fakes_and_never_sends_comment_text`,
+  `test_pipeline_uses_one_targeted_escalation_call`).
 
 ## Session log
+
+### 2026-12-03 — F6 paused at user request
+
+- Read the MVP F6 section, UI design, current server/extension contract, and
+  project handoff before outlining the work.
+- User requested that F6 wait until they commit the current changes and create
+  a PR. Removed the unapproved design draft; no implementation plan or product
+  code was created.
+- Resume only after the user confirms the PR is ready and asks to continue.
+- No validation run.
+
+### 2026-12-03 — analysis request diagnostics
+
+- Added correlated JSON INFO events covering request receipt/validation,
+  scoring pipeline stages, provider calls, result validation, and response
+  preparation. Server logger now emits INFO events by default.
+- Logged metadata only. Source code, prompt text, model output, and provider
+  secrets remain excluded. Response preparation cannot confirm client receipt.
+- Added lifecycle/provider redaction tests and README guidance.
+- Validation: focused analysis/provider tests passed; full server suite reported
+  70 passed and 2 scoring expectation failures, unchanged scoring logic.
+
+### 2026-12-02 — F5 review scheduling, phase 1/3
+
+- Updated extension review storage so any of the three scores at or below the
+  adjustable threshold triggers or resets a review, and all scores above the
+  threshold advance an existing review through the fixed 1, 3, 7, and 21-day
+  ladder. Removed the confidence gate because F5 defines score values as the
+  trigger.
+- Added focused storage tests for adjustable-threshold equality, confidence-
+  independent scheduling and advancement, all fixed intervals, and low-score
+  reset.
+- Validation passed: `npm --prefix extension test` (10/10 tests, including
+  extension build), `npm --prefix extension run typecheck`, and
+  `git diff --check`.
+- No panel UI, end-to-end/privacy checks, or commit in this phase.
+- Next: complete F5 phase 2/3 (panel UI), followed by phase 3/3
+  (end-to-end/privacy checks).
+
+### 2026-12-02 — scoring specification progress update
+
+- Continued implementation on `feat-fix/scoring-spec`; branch remains
+  uncommitted. Preserved the pre-existing untracked `SCORING_SPEC.md`.
+- Refined static findings for C++ qualified call names/debug output and string
+  concatenation hidden costs.
+- Hardened golden-harness resume: progress fingerprints include labeled input,
+  rubric/prompt versions, model, and provider URL. Existing progress with a
+  different fingerprint now fails instead of mixing runs.
+- Added resume tests for matching progress and model mismatch.
+- Validation passed: server tests 56/56; extension typecheck; extension tests
+  7/7; root tests 11/11; `git diff --check`.
+- Still blocked from full completion by missing 10 override slugs and 40
+  human-labeled gold samples. No gates run, no approval enabled, and no commit
+  created. Weight fitting remains gated on 150 labels.
+- Next: obtain intended slugs and human labels, run five live golden and
+  metamorphic passes, fix any failed gates, then revisit the commit condition.
 
 ### 2026-11-30 — PR review and handoff
 
@@ -230,6 +343,41 @@ Commands run on 2026-11-29:
   whether `extension/dist` is responsible. It is not involved in Python's
   `server.app` import; the exact latest terminal output and current failure
   stage are needed to distinguish server startup from extension/API behavior.
+
+### 2026-12-03 — Git branch and PR readiness review
+
+- GitHub has only the `main` branch and no open or closed PRs were found.
+- Local `main` (`4fef627`) is five commits ahead of `origin/main`. The local
+  branches `feat/validate-leetcode-e3` and `feat-fix/scoring-spec` both point
+  to `8e062f6`; each is six commits ahead of `origin/main`. Only
+  `feat-fix/scoring-spec` has a worktree, so its dirty changes are not a
+  separate branch-specific diff.
+- There is one unique committed PR candidate: the feature tip, 21 files,
+  891 insertions, and 89 deletions relative to `origin/main`. It already
+  contains the five commits on local `main`; opening two PRs would duplicate
+  that history.
+- The current worktree has 19 modified tracked files and 23 untracked files.
+  These edits are not part of the committed candidate and cannot be pushed
+  until intentionally committed.
+- Existing readiness blockers remain: the latest full server run logged
+  70 passed and 2 scoring expectation failures; the 10 ladder override slugs
+  and 40 human-labeled gold samples are still missing. No tests were run for
+  this read-only Git review.
+- The requested source-diff reviewer did not start because its runtime
+  rejected the configured model. This entry records branch/PR readiness, not
+  a source-level review of every diff. No branch was pushed and no PR created.
+- F6 remains paused until the user finishes the current PR work and asks to
+  resume.
+
+### 2026-12-03 — PR decomposition recommendation
+
+- Separate by behavior: E3 extension integration; Groq analysis/schema
+  reliability; analysis diagnostics; F5 review scheduling; scoring pipeline.
+- These are candidate boundaries, not prepared branches. The two feature refs
+  still share one tip, and all uncommitted work remains in one worktree.
+- F5 needs its remaining UI/privacy validation. Scoring remains blocked by
+  missing ladder slugs and gold labels plus two logged test failures.
+- No branches changed, commits made, pushes sent, or PRs created.
 - The user provided Flask access logs showing `POST /api/v1/analyze` returning
   HTTP 503. The app's 503 gate is `rubric_review_required` when
   `RUBRIC_APPROVED` is false; `server/config.py` loads `server/.env`. The server
@@ -238,6 +386,13 @@ Commands run on 2026-11-29:
   retrying. No `.env` values were read.
 - No live browser check or source change was performed. Continue after the user
   reloads the unpacked extension and shares the redacted request shape/result.
+
+### 2026-12-03 — five-PR split guide
+
+- Created [PR_SPLIT_GUIDE.md](./PR_SPLIT_GUIDE.md) with backup, stacked branch,
+  selective staging, commit, push, and PR commands.
+- Commands do not change branches or publish anything until the user runs them.
+- No tests run; documentation only.
 
 ### 2026-11-29 — documentation review and handoff
 

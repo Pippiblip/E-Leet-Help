@@ -99,6 +99,7 @@ Important server behavior:
 
 - It has no persistent database and no CORS policy.
 - It validates JSON payloads, install IDs, code size, and rubric version.
+- It emits correlated JSON `INFO` events for request validation, scoring stages, provider calls, and response preparation. Logs include safe metadata only; they exclude source code, prompts, model output, and provider secrets. Response preparation does not prove the extension received or rendered the result.
 - After rubric approval, the Groq analysis response includes a concise code-grounded summary, the three scores, current and suggested complexity, concepts, and a low-score hint when needed. The model does not execute submitted code.
 - It enforces per-install and per-IP rate limits.
 - It expects one Gunicorn worker for the default in-memory limiter; use shared storage if you scale beyond one worker.
