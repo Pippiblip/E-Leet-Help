@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import time
 from uuid import UUID, uuid4
 
@@ -13,6 +14,7 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 
 from . import llm
 from .config import Config
+from .diagnostics import log_event
 from .limits import (
     install_day_limit,
     install_hour_limit,
@@ -20,7 +22,7 @@ from .limits import (
     ip_hour_limit,
     limiter,
 )
-from .prompts import RUBRIC_VERSION
+from .scoring.rubric import RUBRIC_VERSION
 from .schema import AnalyzeRequest, AnalyzeResponse
 
 
@@ -39,6 +41,7 @@ ERROR_DETAILS = {
     "payload_too_large": "The request or submitted source exceeded a configured size limit.",
     "rate_limited": "One of the install or IP request limits was exceeded.",
     "rubric_review_required": "The server is intentionally refusing analysis until the rubric is approved.",
+    "analysis_input_too_large": "The judge prompt exceeded the scoring token limit.",
     "llm_timeout": "The provider did not finish within the configured timeout.",
     "llm_failed": "The provider request or returned output could not complete the analysis contract.",
     "server_error": "An unclassified Flask exception reached the top-level error handler.",
@@ -55,6 +58,7 @@ def _rate_limits(value: str) -> tuple[str, str]:
 def create_app(overrides: dict | None = None) -> Flask:
     app = Flask(__name__)
     app.config.from_object(Config)
+    app.logger.setLevel(logging.INFO)
     if overrides:
         app.config.update(overrides)
     if not 0 <= int(app.config["LOW_SCORE_THRESHOLD"]) <= 10:
@@ -63,19 +67,35 @@ def create_app(overrides: dict | None = None) -> Flask:
         app.config["RATE_PER_INSTALL"]
     )
     app.config["MAX_CONTENT_LENGTH"] = int(app.config["MAX_CONTENT_LENGTH"])
+    app.config["LLM_TIMEOUT_S"] = min(18, int(app.config["LLM_TIMEOUT_S"]))
+    app.config["LLM_MAX_TOKENS"] = min(3000, int(app.config["LLM_MAX_TOKENS"]))
     app.config["DEBUG"] = False
+    app.config["RUBRIC_APPROVED"] = bool(
+        app.config["RUBRIC_APPROVED"] and app.config["SCORING_GATES_PASSED"]
+    )
 
     if app.config["TRUST_PROXY"]:
         app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1)
     app.extensions["groq_client"] = llm.create_client(
-        app.config["GROQ_API_KEY"],
+        app.config["LLM_API_KEY"],
         app.config["LLM_TIMEOUT_S"],
+        app.config["LLM_BASE_URL"],
     )
     limiter.init_app(app)
 
     @app.get("/healthz")
     def healthz():
         return jsonify({"ok": True}), 200
+
+    @app.after_request
+    def log_analysis_response(response):
+        if request.endpoint == "analyze":
+            log_event(
+                "analysis.response_prepared",
+                status=response.status_code,
+                response_bytes=response.calculate_content_length(),
+            )
+        return response
 
     @app.errorhandler(RequestEntityTooLarge)
     def too_large(_error):
@@ -119,6 +139,12 @@ def create_app(overrides: dict | None = None) -> Flask:
         request.request_id = request_id
         raw_install_id = request.headers.get("X-Install-Id", "")
         install_hash = hashlib.sha256(raw_install_id.encode("utf-8")).hexdigest()[:16]
+        log_event(
+            "analysis.request_received",
+            content_length=request.content_length,
+            content_type=request.mimetype,
+            install_id_present=bool(raw_install_id),
+        )
         slug = "unknown"
         language = "unknown"
         code_length = 0
@@ -127,6 +153,7 @@ def create_app(overrides: dict | None = None) -> Flask:
         error_code = "server_error"
         status = 500
         model = app.config["LLM_MODEL"]
+        analysis_stage = "request_validation"
 
         try:
             if request.mimetype != "application/json":
@@ -150,7 +177,19 @@ def create_app(overrides: dict | None = None) -> Flask:
                 raise ApiError(400, "bad_request", "X-Install-Id must be a UUID.") from exc
             if header_id != body.install_id:
                 raise ApiError(400, "bad_request", "X-Install-Id does not match install_id.")
+            log_event(
+                "analysis.request_validated",
+                code_chars=code_length,
+                history_count=len(body.history),
+                lang=language,
+                keep_code=body.keep_code,
+                slug=slug,
+                statement_present=body.statement is not None,
+                topic_tag_count=len(body.topic_tags),
+            )
+            analysis_stage = "rubric_gate"
             if not app.config["RUBRIC_APPROVED"]:
+                log_event("analysis.blocked", reason="rubric_approval_required")
                 raise ApiError(
                     503,
                     "rubric_review_required",
@@ -158,7 +197,11 @@ def create_app(overrides: dict | None = None) -> Flask:
                 )
 
             try:
+                analysis_stage = "analysis_engine"
+                log_event("analysis.started", code_chars=code_length, lang=language, model=model, slug=slug)
                 outcome = llm.analyze(body)
+            except llm.LLMInputTooLargeError as exc:
+                raise ApiError(413, "analysis_input_too_large", str(exc)) from exc
             except llm.LLMTimeoutError as exc:
                 raise ApiError(504, "llm_timeout", "The model provider timed out. You can retry.") from exc
             except llm.LLMFailedError as exc:
@@ -172,6 +215,13 @@ def create_app(overrides: dict | None = None) -> Flask:
                 output = outcome.response
             else:
                 output = outcome
+            analysis_stage = "response_validation"
+            log_event(
+                "analysis.engine_completed",
+                engine_outcome=type(outcome).__name__,
+                input_tokens=input_tokens,
+                output_tokens=output_tokens,
+            )
             try:
                 result = AnalyzeResponse.model_validate(
                     output.model_dump(mode="json") if isinstance(output, AnalyzeResponse) else output
@@ -180,17 +230,35 @@ def create_app(overrides: dict | None = None) -> Flask:
                 raise ApiError(502, "llm_failed", "The model provider returned invalid analysis output.") from exc
             if result.rubric_version != RUBRIC_VERSION:
                 raise ApiError(502, "llm_failed", "The model provider returned an unsupported rubric version.")
-            lowest_score = min(result.scores.quality, result.scores.readability, result.scores.concept)
+            lowest_score = min(
+                result.scores.quality.value,
+                result.scores.readability.value,
+                result.scores.concept.value,
+            )
             if lowest_score <= app.config["LOW_SCORE_THRESHOLD"] and result.hint is None:
                 raise ApiError(502, "llm_failed", "The model provider omitted a required low-score hint.")
             if lowest_score > app.config["LOW_SCORE_THRESHOLD"] and result.hint is not None:
                 result = result.model_copy(update={"hint": None})
+            log_event(
+                "analysis.validated",
+                concept_count=len(result.concepts),
+                has_hint=result.hint is not None,
+                rubric_version=result.rubric_version,
+                score_dimensions=["quality", "readability", "concept"],
+            )
+            analysis_stage = "response_ready"
             status = 200
             error_code = "none"
             return jsonify(result.model_dump(mode="json")), status
         except ApiError as exc:
             status = exc.status
             error_code = exc.code
+            log_event(
+                "analysis.failed",
+                error_code=error_code,
+                stage=analysis_stage,
+                status=status,
+            )
             current_app.logger.warning(
                 "Analysis API error request_id=%s status=%d error_code=%s detail=%s",
                 request_id,
@@ -201,6 +269,15 @@ def create_app(overrides: dict | None = None) -> Flask:
             return _error_response(status, error_code, exc.message)
         finally:
             latency_ms = round((time.monotonic() - started) * 1000)
+            log_event(
+                "analysis.finished",
+                error_code=error_code,
+                input_tokens=input_tokens,
+                latency_ms=latency_ms,
+                output_tokens=output_tokens,
+                stage=analysis_stage,
+                status=status,
+            )
             current_app.logger.info(
                 "analysis request_id=%s install_id_hash=%s slug=%s lang=%s code_chars=%d "
                 "model=%s latency_ms=%d input_tokens=%s output_tokens=%s status=%d error_code=%s",
