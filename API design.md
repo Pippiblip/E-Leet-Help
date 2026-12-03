@@ -2,6 +2,14 @@
 
 This design builds on the [MVP spec](./LeetCode%20analysis%20companion%20MVP%20spec.md) and its [connector and stack inventory](./MVP%20connectors%20and%20frontend%20stack.md).
 
+## Active Flask scoring contract
+
+The local Flask service uses scoring rubric `v4` at `POST /api/v1/analyze`. The server prepares source, runs tree-sitter static checks, obtains a per-problem ladder, asks the judge only for evidence, verifies that evidence, then computes scores in server code.
+
+Each `scores` dimension is an object with `value`, `base`, `ledger`, `strengths`, `adjustments`, `confidence`, `reason`, and `evidence`. Complexity includes `time`, `space`, `label`, `rung`, and `confidence`. The response also contains concepts, recommendations, low-score hints, and change deltas. The extension stores cited quote text only when “Keep cited code quotes” is enabled; otherwise it stores cited line numbers and hashes.
+
+The judge never receives submission history, verdict measurements, comment text, static complexity bounds, or rung tiers. The endpoint remains disabled until `SCORING_GATES_PASSED` and `RUBRIC_APPROVED` are both true. Run the human-labeled golden and metamorphic harness directly against the pipeline; it requires 40 human-labeled samples covering 10 problems and never creates labels.
+
 ## 1. Design goals and assumptions
 
 ### MVP
