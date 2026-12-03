@@ -3,6 +3,7 @@ import {
   MESSAGE_ANALYZE,
   PAGE_MESSAGE_SOURCE,
   PAGE_MESSAGE_VERSION,
+  RUBRIC_VERSION,
 } from "../shared/constants";
 import type {
   AcceptedPayload,
@@ -80,7 +81,7 @@ function getVerdict(payload: AcceptedPayload): Verdict {
 }
 
 function priorResult(results: StoredResult[], result: StoredResult | null): StoredResult | null {
-  if (!result) return results.filter((item) => item.rubric_version === "v1").at(-1) || null;
+  if (!result) return results.filter((item) => item.rubric_version === RUBRIC_VERSION).at(-1) || null;
   const index = results.findIndex((item) => item.submission_id === result.submission_id);
   if (index < 0) return null;
   for (let cursor = index - 1; cursor >= 0; cursor -= 1) {
@@ -257,6 +258,7 @@ async function handleAccepted(message: MessageEvent): Promise<void> {
 async function runAnalysis(accepted: AcceptedPayload | null = currentPayload): Promise<void> {
   const payload = accepted;
   if (!payload || busyIds.has(payload.submission_id)) return;
+  let failureCode = "ANALYSIS_FAILURE";
   busyIds.add(payload.submission_id);
   if (currentPayload?.submission_id !== payload.submission_id) {
     currentPayload = payload;
@@ -307,6 +309,7 @@ async function runAnalysis(accepted: AcceptedPayload | null = currentPayload): P
       body,
     });
     if (!response || !response.ok) {
+      failureCode = response?.error.code || "ANALYSIS_FAILURE";
       throw new Error(response?.error.message || "The analysis request failed.");
     }
     const stored = await saveResult(
@@ -327,6 +330,10 @@ async function runAnalysis(accepted: AcceptedPayload | null = currentPayload): P
   } catch (error) {
     if (currentPayload?.submission_id === payload.submission_id) {
       currentError = error instanceof Error ? error.message : "Analysis failed. Please retry.";
+      if (error instanceof LeetCodeApiError) failureCode = error.code;
+      console.warn(
+        `[Hiregram] stage=analysis_run error_code=${failureCode} detail=content_script_failed`,
+      );
     }
   } finally {
     busyIds.delete(payload.submission_id);

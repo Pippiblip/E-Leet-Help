@@ -62,6 +62,7 @@ const css = `
 .section { margin:0 0 24px; }
 .section:last-child { margin-bottom:0; }
 .section-title { margin:0 0 10px; color:var(--text-3); font-size:12px; font-weight:500; line-height:16px; }
+.analysis-copy { margin:0; color:var(--text-2); font-size:13px; line-height:20px; white-space:pre-wrap; overflow-wrap:anywhere; }
 .scores { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; }
 .score { min-width:0; padding:0; border:0; text-align:left; background:transparent; color:var(--text); }
 .score-label { display:block; color:var(--text-3); font-size:12px; line-height:16px; }
@@ -304,9 +305,13 @@ export class AnalyzerUi {
         empty.append(button("Open settings", () => actions.setTab("settings"), "button ghost"));
       }
       if (view.canAnalyze && !view.busy) empty.append(button("Analyze", actions.analyze, "button primary"));
-      empty.append(node("p", "After you click Analyze, code is sent to the configured server and Anthropic API. This extension does not save source code; Anthropic retention terms apply.", "privacy"));
+      empty.append(node("p", "After you click Analyze, code is sent to your configured server and Groq for analysis. This extension does not save source code; review Groq’s data-retention terms.", "privacy"));
       content.append(empty);
     } else {
+      const analysis = node("section", undefined, "section");
+      analysis.append(node("h2", "Analysis", "section-title"));
+      analysis.append(node("p", result.analysis, "analysis-copy"));
+      content.append(analysis);
       this.renderScores(content, result, view.previous, view.settings.animation, view.cached, view);
       this.renderComplexity(content, result, view.previous, view.settings.threshold);
       this.renderConcepts(content, result);
@@ -320,7 +325,7 @@ export class AnalyzerUi {
         content.append(node("p", view.error, "error"));
         content.append(button("Retry", actions.retry, "button"));
       }
-      content.append(node("p", "Analysis is an estimate. Your code is sent only after you choose Analyze and is not retained by this extension or the server; Anthropic retention terms apply.", "privacy"));
+      content.append(node("p", "Analysis is an estimate. Your code is sent only after you choose Analyze and is not retained by this extension or the server; Groq’s data-retention terms apply.", "privacy"));
     }
     if (view.busy) {
       content.append(node("div", "Analyzing", "loading"), button("Hide", actions.cancel, "button ghost"));
@@ -531,7 +536,7 @@ export class AnalyzerUi {
     section.append(this.settingSelect("Low-score threshold", Array.from({ length: 9 }, (_, i) => String(i + 1)), String(settings.threshold), (value) => {
       actions.updateSettings({ ...settings, threshold: Number(value) });
     }));
-    section.append(node("p", "Code is never saved in extension storage. It is sent to the configured server and Anthropic only after you click Analyze; Anthropic retention terms apply.", "privacy"));
+    section.append(node("p", "Code is never saved in extension storage. It is sent to the configured server and Groq only after you click Analyze; Groq’s data-retention terms apply.", "privacy"));
     content.append(section);
 
     const data = node("section", undefined, "section");

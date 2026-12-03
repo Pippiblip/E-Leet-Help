@@ -68,6 +68,7 @@ function isAnalyzeBody(value: unknown): value is RuntimeAnalyzeMessage["body"] {
 
 function isAnalyzeResponse(value: unknown): value is AnalyzeResponse {
   if (!isRecord(value) || typeof value.rubric_version !== "string"
+    || typeof value.analysis !== "string" || !value.analysis.trim() || value.analysis.length > 1200
     || !isRecord(value.scores) || !isRecord(value.complexity)
     || !isRecord(value.suggested) || !Array.isArray(value.concepts)
     || value.concepts.length > 5
@@ -92,15 +93,25 @@ function failure(code: string, message: string): RuntimeAnalyzeResponse {
   return { ok: false, error: { code, message } };
 }
 
+function debugFailure(stage: string, code: string, detail: string): void {
+  // Keep diagnostics structured while ensuring submitted source code is never logged.
+  if (typeof console !== "undefined") {
+    console.warn(`[Hiregram] stage=${stage} error_code=${code} detail=${detail}`);
+  }
+}
+
 async function analyze(message: RuntimeAnalyzeMessage, sender: chrome.runtime.MessageSender): Promise<RuntimeAnalyzeResponse> {
   if (sender.id !== chrome.runtime.id || !sender.tab?.url?.startsWith("https://leetcode.com/")) {
+    debugFailure("sender_validation", "forbidden_sender", "extension_sender_or_leetcode_tab_origin_failed");
     return failure("forbidden_sender", "Analysis requests must come from a LeetCode tab.");
   }
   if (!isAnalyzeBody(message.body)) {
+    debugFailure("message_validation", "bad_request", "body_fields_types_or_limits_failed");
     return failure("bad_request", "The analysis request is invalid.");
   }
   const encoded = JSON.stringify(message.body);
   if (new TextEncoder().encode(encoded).byteLength > MAX_MESSAGE_BYTES) {
+    debugFailure("message_validation", "payload_too_large", "encoded_message_exceeds_extension_limit");
     return failure("payload_too_large", "The analysis request is too large.");
   }
 
@@ -128,23 +139,29 @@ async function analyze(message: RuntimeAnalyzeMessage, sender: chrome.runtime.Me
     try {
       responseBody = await response.json();
     } catch {
+      debugFailure("server_response", "invalid_server_response", "response_body_was_not_valid_json");
       return failure("invalid_server_response", "The analysis server returned an invalid response.");
     }
     if (!response.ok) {
       const error = isRecord(responseBody) && isRecord(responseBody.error) ? responseBody.error : null;
-      return failure(
-        typeof error?.code === "string" ? error.code : "server_error",
-        typeof error?.message === "string" ? error.message : `The analysis server returned HTTP ${response.status}.`,
-      );
+      const code = typeof error?.code === "string" ? error.code : "server_error";
+      const message = typeof error?.message === "string"
+        ? error.message
+        : `The analysis server returned HTTP ${response.status}.`;
+      debugFailure("server_response", code, `http_status=${response.status}`);
+      return failure(code, message);
     }
     if (!isRecord(responseBody) || !isAnalyzeResponse(responseBody)) {
+      debugFailure("server_response", "invalid_server_response", "response_schema_failed_contract_validation");
       return failure("invalid_server_response", "The analysis server returned an invalid result.");
     }
     return { ok: true, data: responseBody };
   } catch (error) {
     if (error instanceof DOMException && error.name === "AbortError") {
+      debugFailure("fetch", "llm_timeout", "abort_controller_timeout_reached");
       return failure("llm_timeout", "Analysis timed out. You can retry.");
     }
+    debugFailure("fetch", "server_unavailable", `network_or_fetch_exception=${error instanceof Error ? error.name : typeof error}`);
     return failure("server_unavailable", "Could not reach the analysis server. Check that it is running, then retry.");
   } finally {
     clearTimeout(timer);
