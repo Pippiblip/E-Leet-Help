@@ -11,7 +11,6 @@ import type {
   AnalyzeResponse,
   RuntimeAnalyzeMessage,
   RuntimeAnalyzeResponse,
-  Scores,
 } from "../shared/types";
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -29,7 +28,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function isAnalyzeBody(value: unknown): value is RuntimeAnalyzeMessage["body"] {
   if (!isRecord(value) || typeof value.submission_id !== "string"
     || !/^\d+$/.test(value.submission_id) || value.submission_id.length > 32
-    || typeof value.slug !== "string" || !/^[a-z0-9-]{1,120}$/i.test(value.slug)
+    || typeof value.slug !== "string" || !/^[a-z0-9-]{1,100}$/.test(value.slug)
     || typeof value.title !== "string" || !value.title.trim() || value.title.length > 200
     || typeof value.difficulty !== "string" || value.difficulty.length > 40
     || typeof value.lang !== "string" || !value.lang || value.lang.length > 80
@@ -40,9 +39,10 @@ function isAnalyzeBody(value: unknown): value is RuntimeAnalyzeMessage["body"] {
     return false;
   }
   const allowedBodyFields = new Set([
-    "submission_id", "slug", "title", "difficulty", "topic_tags", "lang", "code", "verdict", "history",
+    "submission_id", "slug", "title", "difficulty", "topic_tags", "lang", "code", "verdict", "history", "keep_code",
   ]);
-  if (Object.keys(value).some((key) => !allowedBodyFields.has(key))) return false;
+  if (Object.keys(value).some((key) => !allowedBodyFields.has(key))
+    || typeof value.keep_code !== "boolean") return false;
   const verdict = value.verdict;
   const verdictStrings = ["status_runtime", "status_memory"];
   const verdictNumbers = ["runtime_percentile", "memory_percentile", "total_correct", "total_testcases"];
@@ -58,6 +58,7 @@ function isAnalyzeBody(value: unknown): value is RuntimeAnalyzeMessage["body"] {
       || typeof item.rubric_version !== "string" || !isRecord(item.scores)) return false;
     if (Object.keys(item).some((key) => !new Set([
       "submission_id", "scores", "time_complexity", "space_complexity", "rubric_version",
+      "prompt_version", "model", "ladder_version", "dimensions",
     ]).has(key)) || Object.keys(item.scores).some((key) =>
       !["quality", "readability", "concept"].includes(key))) return false;
     const scores = item.scores;
@@ -66,25 +67,59 @@ function isAnalyzeBody(value: unknown): value is RuntimeAnalyzeMessage["body"] {
   });
 }
 
+function isDimensionScore(value: unknown): boolean {
+  if (!isRecord(value) || !Number.isInteger(value.value) || Number(value.value) < 2 || Number(value.value) > 10
+    || !Number.isInteger(value.base) || !Array.isArray(value.ledger) || !Array.isArray(value.strengths)
+    || !Array.isArray(value.adjustments) || !Array.isArray(value.evidence)
+    || typeof value.reason !== "string" || value.reason.length > 140
+    || !["high", "low", "provisional", "disputed"].includes(String(value.confidence))) return false;
+  return value.ledger.every((entry) => isRecord(entry)
+      && typeof entry.check === "string" && Number.isInteger(entry.sev)
+      && typeof entry.points === "number" && Array.isArray(entry.lines)
+      && typeof entry.why === "string" && typeof entry.fix === "string")
+    && value.strengths.every((entry) => isRecord(entry)
+      && typeof entry.check === "string" && Array.isArray(entry.lines) && typeof entry.why === "string")
+    && value.evidence.every((entry) => isRecord(entry)
+      && Array.isArray(entry.lines) && Array.isArray(entry.line_hashes)
+      && (entry.quote === null || typeof entry.quote === "string"));
+}
+
 function isAnalyzeResponse(value: unknown): value is AnalyzeResponse {
   if (!isRecord(value) || typeof value.rubric_version !== "string"
+    || typeof value.prompt_version !== "string" || typeof value.model !== "string"
+    || typeof value.ladder_version !== "string" || !/^[a-f0-9]{64}$/.test(value.ladder_version)
     || typeof value.analysis !== "string" || !value.analysis.trim() || value.analysis.length > 1200
     || !isRecord(value.scores) || !isRecord(value.complexity)
     || !isRecord(value.suggested) || !Array.isArray(value.concepts)
-    || value.concepts.length > 5
-    || !value.concepts.every((concept) => typeof concept === "string" && concept.length <= 100)
-    || (value.hint !== null && (typeof value.hint !== "string" || value.hint.length > 400))) return false;
-  const scores = value.scores as unknown as Scores;
+    || value.concepts.length < 1 || value.concepts.length > 3
+    || !value.concepts.every((concept) => isRecord(concept) && typeof concept.name === "string"
+      && typeof concept.why === "string" && typeof concept.patternTag === "string")
+    || !Array.isArray(value.recommendations) || value.recommendations.length > 2
+    || !value.recommendations.every((item) => typeof item === "string")
+    || !isRecord(value.hints) || !isRecord(value.deltas)
+    || !isRecord(value.validation) || !Number.isInteger(value.validation.dropped_findings)
+    || !Number.isInteger(value.validation.finding_candidates)
+    || !Number.isInteger(value.validation.judge_calls)
+    || typeof value.validation.complexity_escalated !== "boolean"
+    || (value.hint !== null && (typeof value.hint !== "string" || value.hint.length > 300))) return false;
+  const scores = value.scores;
+  const hints = value.hints;
+  const deltas = value.deltas;
   if (!["quality", "readability", "concept"].every((key) =>
-    Number.isInteger(scores[key as keyof Scores]) && scores[key as keyof Scores] >= 0 && scores[key as keyof Scores] <= 10)) return false;
+    isDimensionScore(scores[key]))) return false;
   const complexity = value.complexity;
   const suggested = value.suggested;
   const complexityClasses = new Set(["O(1)", "O(log n)", "O(n)", "O(n log n)", "O(n^2)", "O(n^3)", "O(2^n)", "O(n!)", "other"]);
   return typeof complexity.time === "string" && complexity.time.length <= 20
     && typeof complexity.space === "string" && complexity.space.length <= 20
+    && ["agree", "llm_only", "disputed"].includes(String(complexity.label))
+    && ["high", "low", "provisional", "disputed"].includes(String(complexity.confidence))
+    && (complexity.rung === null || typeof complexity.rung === "string")
     && typeof suggested.approach === "string" && suggested.approach.length <= 160
     && typeof suggested.time === "string" && suggested.time.length <= 20
     && typeof suggested.space === "string" && suggested.space.length <= 20
+    && Object.values(hints).every((hint) => hint === null || typeof hint === "string")
+    && Object.values(deltas).every((delta) => typeof delta === "string")
     && complexityClasses.has(complexity.time) && complexityClasses.has(complexity.space)
     && complexityClasses.has(suggested.time) && complexityClasses.has(suggested.space);
 }

@@ -37,7 +37,52 @@ export interface SubmissionDetails {
   tags: string[];
 }
 
+export interface ScoreEvidence {
+  check: string;
+  lines: number[];
+  line_hashes: string[];
+  quote: string | null;
+}
+
+export interface LedgerItem {
+  check: string;
+  sev: number;
+  points: number;
+  lines: number[];
+  why: string;
+  fix: string;
+}
+
+export interface ScoreStrength {
+  check: string;
+  lines: number[];
+  quote: string | null;
+  why: string;
+}
+
+export interface ScoreAdjustment {
+  name: string;
+  effect: number;
+}
+
+export interface DimensionScore {
+  value: number;
+  base: number;
+  ledger: LedgerItem[];
+  strengths: ScoreStrength[];
+  adjustments: ScoreAdjustment[];
+  confidence: "high" | "low" | "provisional" | "disputed";
+  reason: string;
+  evidence: ScoreEvidence[];
+}
+
 export interface Scores {
+  quality: DimensionScore;
+  readability: DimensionScore;
+  concept: DimensionScore;
+}
+
+export interface LegacyScores {
   quality: number;
   readability: number;
   concept: number;
@@ -46,18 +91,39 @@ export interface Scores {
 export interface Complexity {
   time: string;
   space: string;
+  label: "agree" | "llm_only" | "disputed";
+  rung: string | null;
+  confidence: "high" | "low" | "provisional" | "disputed";
 }
 
-export interface SuggestedApproach extends Complexity {
+export interface SuggestedApproach {
   approach: string;
+  time: string;
+  space: string;
+}
+
+export interface Concept {
+  name: string;
+  why: string;
+  patternTag: string;
+}
+
+export interface Hints {
+  repeatedWork: string | null;
+  bottleneck: string | null;
+  structure: string | null;
 }
 
 export interface AnalyzeHistoryItem {
   submission_id: string;
-  scores: Scores;
+  scores: LegacyScores;
   time_complexity: string;
   space_complexity: string;
   rubric_version: string;
+  prompt_version?: string;
+  model?: string;
+  ladder_version?: string;
+  dimensions?: Scores | LegacyScores;
 }
 
 export interface AnalyzeBody {
@@ -70,6 +136,7 @@ export interface AnalyzeBody {
   code: string;
   verdict: Omit<Verdict, "status_code" | "status_msg">;
   history: AnalyzeHistoryItem[];
+  keep_code: boolean;
 }
 
 export interface AnalyzeRequest extends AnalyzeBody {
@@ -78,15 +145,28 @@ export interface AnalyzeRequest extends AnalyzeBody {
 
 export interface AnalyzeResponse {
   rubric_version: string;
+  prompt_version: string;
+  model: string;
+  ladder_version: string;
   analysis: string;
   scores: Scores;
   complexity: Complexity;
   suggested: SuggestedApproach;
-  concepts: string[];
+  concepts: Concept[];
+  recommendations: string[];
+  hints: Hints;
   hint: string | null;
+  deltas: Record<string, string>;
+  validation: {
+    dropped_findings: number;
+    finding_candidates: number;
+    judge_calls: number;
+    complexity_escalated: boolean;
+  };
 }
 
-export interface StoredResult extends AnalyzeResponse {
+export interface StoredResult extends Omit<AnalyzeResponse, "scores"> {
+  scores: Scores | LegacyScores;
   slug: string;
   title: string;
   lang: string;
