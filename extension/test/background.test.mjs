@@ -56,17 +56,44 @@ function body() {
     code: "class Solution {}",
     verdict: { total_correct: 953 },
     history: [],
+    keep_code: false,
+  };
+}
+
+function score(value) {
+  return {
+    value,
+    base: 8,
+    ledger: [],
+    strengths: [],
+    adjustments: [],
+    confidence: "provisional",
+    reason: "No verified rubric findings or strengths.",
+    evidence: [],
   };
 }
 
 const result = {
-  rubric_version: "v3",
+  rubric_version: "v4",
+  prompt_version: "judge-v1",
+  model: "test/model",
+  ladder_version: "a".repeat(64),
   analysis: "The nested scan checks every pair. A hash map can reduce expected time to linear.",
-  scores: { quality: 7, readability: 8, concept: 6 },
-  complexity: { time: "O(n^2)", space: "O(1)" },
+  scores: { quality: score(7), readability: score(8), concept: score(6) },
+  complexity: {
+    time: "O(n^2)",
+    space: "O(1)",
+    label: "llm_only",
+    rung: null,
+    confidence: "provisional",
+  },
   suggested: { approach: "Hash map", time: "O(n)", space: "O(n)" },
-  concepts: ["Hash Table"],
+  concepts: [{ name: "Hash Table", why: "Stores values.", patternTag: "hash-map" }],
+  recommendations: [],
+  hints: { repeatedWork: null, bottleneck: null, structure: null },
   hint: null,
+  deltas: {},
+  validation: { dropped_findings: 0, finding_candidates: 0, judge_calls: 1, complexity_escalated: false },
 };
 
 test("service worker uses only the compiled Flask URL and adds install identity", async () => {
@@ -92,7 +119,7 @@ test("service worker uses only the compiled Flask URL and adds install identity"
   assert.equal(requestInit.headers["X-Install-Id"], installId);
   assert.equal(JSON.parse(requestInit.body).install_id, installId);
   assert.equal(response.ok, true);
-  assert.equal(response.data.rubric_version, "v3");
+  assert.equal(response.data.rubric_version, "v4");
 });
 
 test("service worker rejects untrusted senders and malformed messages", async () => {

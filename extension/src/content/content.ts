@@ -8,6 +8,7 @@ import {
 import type {
   AcceptedPayload,
   AnalyzeBody,
+  DimensionScore,
   RuntimeAnalyzeMessage,
   RuntimeAnalyzeResponse,
   StoredResult,
@@ -45,7 +46,7 @@ function validateAccepted(value: unknown): AcceptedPayload | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const payload = value as Record<string, unknown>;
   if (typeof payload.submission_id !== "string" || !/^\d{1,32}$/.test(payload.submission_id)
-    || typeof payload.slug !== "string" || !/^[a-z0-9-]{1,120}$/i.test(payload.slug)
+    || typeof payload.slug !== "string" || !/^[a-z0-9-]{1,100}$/i.test(payload.slug)
     || payload.status_code !== 10) return null;
   const stringFields = ["status_msg", "lang", "pretty_lang", "status_runtime", "status_memory"];
   const numericFields = ["runtime_percentile", "memory_percentile", "total_correct", "total_testcases"];
@@ -85,9 +86,16 @@ function priorResult(results: StoredResult[], result: StoredResult | null): Stor
   const index = results.findIndex((item) => item.submission_id === result.submission_id);
   if (index < 0) return null;
   for (let cursor = index - 1; cursor >= 0; cursor -= 1) {
-    if (results[cursor].rubric_version === result.rubric_version) return results[cursor];
+    if (results[cursor].rubric_version === result.rubric_version
+      && results[cursor].prompt_version === result.prompt_version
+      && results[cursor].model === result.model
+      && results[cursor].ladder_version === result.ladder_version) return results[cursor];
   }
   return null;
+}
+
+function scoreValue(score: DimensionScore | number): number {
+  return typeof score === "number" ? score : score.value;
 }
 
 async function panelView(): Promise<PanelView> {
@@ -207,7 +215,7 @@ async function showAccepted(payload: AcceptedPayload): Promise<void> {
   currentError = null;
   activeTab = "result";
   if (cached) {
-    ui.showToast(`Analyzed ${cached.scores.quality} · ${cached.scores.readability} · ${cached.scores.concept}`, "Open", {
+    ui.showToast(`Analyzed ${scoreValue(cached.scores.quality)} · ${scoreValue(cached.scores.readability)} · ${scoreValue(cached.scores.concept)}`, "Open", {
       activate: () => {
         ui.clearToast();
         currentPayload = payload;
@@ -278,12 +286,21 @@ async function runAnalysis(accepted: AcceptedPayload | null = currentPayload): P
     }
     const slug = details.titleSlug;
     const results = await getResults(slug);
+    const settings = await getSettings();
     const history = results.slice(-3).map((result) => ({
       submission_id: result.submission_id,
-      scores: result.scores,
+      scores: {
+        quality: scoreValue(result.scores.quality),
+        readability: scoreValue(result.scores.readability),
+        concept: scoreValue(result.scores.concept),
+      },
       time_complexity: result.complexity.time,
       space_complexity: result.complexity.space,
       rubric_version: result.rubric_version,
+      prompt_version: result.prompt_version,
+      model: result.model,
+      ladder_version: result.ladder_version,
+      ...(typeof result.scores.quality === "number" ? {} : { dimensions: result.scores }),
     }));
     const verdict: AnalyzeBody["verdict"] = {};
     for (const key of [
@@ -303,6 +320,7 @@ async function runAnalysis(accepted: AcceptedPayload | null = currentPayload): P
       code: details.code,
       verdict,
       history,
+      keep_code: settings.keepCode,
     };
     const response = await chrome.runtime.sendMessage<RuntimeAnalyzeMessage, RuntimeAnalyzeResponse>({
       type: MESSAGE_ANALYZE,
@@ -319,7 +337,6 @@ async function runAnalysis(accepted: AcceptedPayload | null = currentPayload): P
       getVerdict(payload),
       { title: details.title, lang: details.langVerbose, difficulty: details.difficulty },
     );
-    const settings = await getSettings();
     await updateReview(slug, details.title, stored, settings.threshold);
     if (currentPayload?.submission_id === payload.submission_id) {
       currentPayload = { ...payload, slug };
@@ -345,5 +362,26 @@ window.addEventListener("message", (event) => {
   void handleAccepted(event).catch(() => {
     currentError = "The accepted submission could not be opened.";
     void redraw(actions);
+  });
+});
+
+window.addEventListener("hiregram:hint-revealed", (event) => {
+  const custom = event as CustomEvent<unknown>;
+  const detail = custom.detail;
+  if (!detail || typeof detail !== "object" || Array.isArray(detail)) return;
+  const record = detail as Record<string, unknown>;
+  if (typeof record.analysisId !== "string" || record.analysisId.length === 0) return;
+  if (record.layer !== "repeatedWork" && record.layer !== "bottleneck" && record.layer !== "structure") return;
+  void chrome.storage.local.get("events").then((values) => {
+    const events = Array.isArray(values.events) ? values.events as unknown[] : [];
+    const next = [...events, {
+      ts: Date.now(),
+      type: "hint_revealed",
+      analysisId: record.analysisId,
+      layer: record.layer,
+    }].slice(-1000);
+    return chrome.storage.local.set({ events: next });
+  }).catch(() => {
+    console.warn("[Hiregram] hint reveal could not be persisted.");
   });
 });

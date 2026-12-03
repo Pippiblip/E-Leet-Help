@@ -1,4 +1,4 @@
-import type { StoredResult } from "../shared/types";
+import type { DimensionScore, StoredResult } from "../shared/types";
 import type { ReviewItem, UserSettings } from "./storage";
 
 type Tab = "result" | "due" | "history" | "settings";
@@ -66,6 +66,7 @@ const css = `
 .scores { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; }
 .score { min-width:0; padding:0; border:0; text-align:left; background:transparent; color:var(--text); }
 .score-label { display:block; color:var(--text-3); font-size:12px; line-height:16px; }
+.score-reason { margin:6px 0 0; color:var(--text-2); font-size:12px; line-height:18px; }
 .score-number { display:block; margin-top:4px; font-size:28px; font-weight:500; line-height:32px; font-variant-numeric:tabular-nums; }
 .milestone-number { text-decoration:underline; text-decoration-color:var(--accent); text-decoration-thickness:2px; text-underline-offset:4px; }
 .score-number small { color:var(--text-3); font-size:13px; }
@@ -90,6 +91,9 @@ const css = `
 .concept strong { font-size:14px; font-weight:500; }
 .concept span { float:right; color:var(--text-3); font-size:12px; }
 .concept p { margin:3px 0 0; color:var(--text-2); font-size:13px; line-height:20px; }
+.ledger-item { margin:10px 0; padding-left:10px; border-left:2px solid var(--border-strong); }
+.ledger-item strong,.ledger-item small { display:block; color:var(--text-3); font-size:12px; line-height:18px; }
+.ledger-item p { margin:4px 0; color:var(--text-2); font-size:13px; line-height:19px; }
 .line { display:flex; gap:10px; margin:8px 0; font-size:13px; line-height:20px; }
 .line-index { width:16px; color:var(--text-3); }
 .privacy,.muted { color:var(--text-3); font-size:12px; line-height:18px; }
@@ -107,6 +111,10 @@ const css = `
 .disclosure { margin-top:12px; }
 .disclosure summary { min-height:40px; cursor:pointer; color:var(--text-2); font-size:13px; }
 .disclosure p { color:var(--text-2); font-size:13px; line-height:20px; }
+.hint-layer { display:flex; align-items:flex-start; gap:8px; margin:8px 0; }
+.hint-layer p { flex:1; margin:0; }
+.hint-layer .button { flex:none; }
+.review-link { text-decoration:none; }
 .review-row,.history-row { display:flex; align-items:center; gap:8px; min-height:48px; border-bottom:1px solid var(--border); }
 .review-main,.history-main { flex:1; min-width:0; }
 .review-main strong,.review-main small,.history-main small { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
@@ -163,7 +171,7 @@ function shortAgo(ts: number): string {
 function delta(current: number, previous?: number): { label: string; className: string } {
   if (previous === undefined) return { label: "first solve", className: "" };
   const difference = current - previous;
-  if (Math.abs(difference) <= 1) return { label: "same", className: "" };
+  if (difference === 0) return { label: "same", className: "" };
   return {
     label: `${difference > 0 ? "+" : ""}${difference} vs last`,
     className: difference > 0 ? "up" : "down",
@@ -172,6 +180,24 @@ function delta(current: number, previous?: number): { label: string; className: 
 
 function complexityRank(value: string): number {
   return ["O(1)", "O(log n)", "O(n)", "O(n log n)", "O(n^2)", "O(n^3)", "O(2^n)", "O(n!)", "other"].indexOf(value);
+}
+
+function scoreValue(value: DimensionScore | number): number {
+  return typeof value === "number" ? value : value.value;
+}
+
+function isLowScore(result: StoredResult, threshold: number): boolean {
+  return Math.min(...Object.values(result.scores).map(scoreValue)) <= threshold;
+}
+
+/**
+ * Reports an explicit F5 hint reveal for phase-3 persistence.
+ * detail: { analysisId: string, layer: "repeatedWork" | "bottleneck" | "structure" }
+ */
+function dispatchHintRevealed(analysisId: string, layer: "repeatedWork" | "bottleneck" | "structure"): void {
+  window.dispatchEvent(new CustomEvent("hiregram:hint-revealed", {
+    detail: { analysisId, layer },
+  }));
 }
 
 export class AnalyzerUi {
@@ -313,13 +339,38 @@ export class AnalyzerUi {
       analysis.append(node("p", result.analysis, "analysis-copy"));
       content.append(analysis);
       this.renderScores(content, result, view.previous, view.settings.animation, view.cached, view);
+      this.renderLedger(content, result);
       this.renderComplexity(content, result, view.previous, view.settings.threshold);
       this.renderConcepts(content, result);
-      if (result.hint) {
-        const hint = node("details", undefined, "disclosure");
-        hint.append(node("summary", "Hint"));
-        hint.append(node("p", result.hint));
-        content.append(hint);
+      const scheduledReview = view.reviews.find((review) =>
+        review.submission_id === result.submission_id || review.slug === result.slug);
+      if (isLowScore(result, view.settings.threshold) && scheduledReview) {
+        content.append(node("p", `Re-attempt on ${formatDate(scheduledReview.due_at)}`, "muted"));
+      }
+      if (isLowScore(result, view.settings.threshold)) {
+        const hintLayers = [
+          ["repeatedWork", "Repeated work", result.hints.repeatedWork],
+          ["bottleneck", "Bottleneck", result.hints.bottleneck],
+          ["structure", "Structure", result.hints.structure],
+        ] as const;
+        const hint = node("section", undefined, "section");
+        hint.append(node("h2", "Hints", "section-title"));
+        let hasLayer = false;
+        for (const [layer, label, text] of hintLayers) {
+          if (!text) continue;
+          hasLayer = true;
+          const row = node("div", undefined, "hint-layer");
+          row.append(button(`Reveal ${label.toLowerCase()}`, () => {
+            if (row.querySelector("p")) return;
+            row.append(node("p", `${label}: ${text}`));
+            row.querySelector("button")?.remove();
+            dispatchHintRevealed(result.submission_id, layer);
+          }, "button ghost small"));
+          hint.append(row);
+        }
+        if (hasLayer) content.append(hint);
+      } else if (result.hint) {
+        // Legacy hints are intentionally not shown for analyses above the low threshold.
       }
       if (view.error) {
         content.append(node("p", view.error, "error"));
@@ -349,17 +400,19 @@ export class AnalyzerUi {
       const item = node("div", undefined, "score");
       item.append(node("span", key[0].toUpperCase() + key.slice(1), "score-label"));
       const number = node("span", undefined, "score-number");
-      const changed = previous ? previous.scores[key] !== result.scores[key] : true;
+      const currentValue = scoreValue(result.scores[key]);
+      const previousValue = previous ? scoreValue(previous.scores[key]) : undefined;
+      const changed = previousValue !== undefined ? previousValue !== currentValue : true;
       const shouldAnimate = !cached && animation === "subtle" && changed
         && !window.matchMedia("(prefers-reduced-motion: reduce)").matches
         && !this.animatedIds.has(result.submission_id);
-      number.textContent = `${shouldAnimate ? previous?.scores[key] ?? 0 : result.scores[key]}`;
+      number.textContent = `${shouldAnimate ? previousValue ?? 0 : currentValue}`;
       const suffix = node("small", " /10");
       number.append(suffix);
       if (shouldAnimate) {
         number.classList.add("ring");
-        const start = previous?.scores[key] ?? 0;
-        const end = result.scores[key];
+        const start = previousValue ?? 0;
+        const end = currentValue;
         const began = performance.now();
         const tick = (now: number): void => {
           if (!number.isConnected) return;
@@ -377,30 +430,73 @@ export class AnalyzerUi {
         number.classList.add("milestone-number");
       }
       item.append(number);
-      const scoreDelta = delta(result.scores[key], previous?.scores[key]);
+      const scoreDelta = result.deltas[key]
+        ? {
+          label: result.deltas[key],
+          className: result.deltas[key].startsWith("+") ? "up" : result.deltas[key].startsWith("-") ? "down" : "",
+        }
+        : delta(currentValue, previousValue);
       item.append(node("span", scoreDelta.label, `delta ${scoreDelta.className}`));
       const bar = node("div", undefined, "bar");
       const fill = node("div", undefined, "bar-fill");
-      fill.style.width = `${Math.max(0, Math.min(10, result.scores[key])) * 10}%`;
+      fill.style.width = `${Math.max(0, Math.min(10, currentValue)) * 10}%`;
       bar.append(fill);
-      if (previous) {
+      if (previousValue !== undefined) {
         const tick = node("span", undefined, "bar-tick");
-        tick.style.left = `${Math.max(0, Math.min(10, previous.scores[key])) * 10}%`;
-        tick.setAttribute("aria-label", `Previous score: ${previous.scores[key]} out of 10`);
+        tick.style.left = `${Math.max(0, Math.min(10, previousValue)) * 10}%`;
+        tick.setAttribute("aria-label", `Previous score: ${previousValue} out of 10`);
         bar.append(tick);
       }
       item.append(bar);
-      item.setAttribute("aria-label", `${key}, ${result.scores[key]} out of 10, ${scoreDelta.label}`);
+      item.setAttribute("aria-label", `${key}, ${currentValue} out of 10, ${scoreDelta.label}`);
       grid.append(item);
     }
     if (!cached) this.animatedIds.add(result.submission_id);
     section.append(grid);
-    const oldTotal = previous ? Object.values(previous.scores).reduce((a, b) => a + b, 0) : -1;
-    const newTotal = Object.values(result.scores).reduce((a, b) => a + b, 0);
+    const oldTotal = previous
+      ? Object.values(previous.scores).reduce((sum, score) => sum + scoreValue(score), 0)
+      : -1;
+    const newTotal = Object.values(result.scores).reduce((sum, score) => sum + scoreValue(score), 0);
     if (!previous || newTotal > oldTotal) {
       section.append(node("div", !previous ? "First analysis" : "A new personal best", "milestone"));
     }
     content.append(section);
+  }
+
+  private renderLedger(content: HTMLElement, result: StoredResult): void {
+    const section = node("section", undefined, "section");
+    section.append(node("h2", "Score evidence", "section-title"));
+    let hasDetails = false;
+    for (const key of ["quality", "readability", "concept"] as const) {
+      const score = result.scores[key];
+      if (typeof score === "number") continue;
+      hasDetails = true;
+      const group = node("div", undefined, "section");
+      group.append(node("h3", key[0].toUpperCase() + key.slice(1), "section-title"));
+      group.append(node("p", score.reason, "score-reason"));
+      for (const entry of score.ledger) {
+        const item = node("div", undefined, "ledger-item");
+        item.append(node("strong", `${entry.check} · severity ${entry.sev} · lines ${entry.lines.join(", ")}`));
+        const evidence = score.evidence.find((itemEvidence) =>
+          itemEvidence.lines.join(",") === entry.lines.join(","));
+        if (evidence?.quote) item.append(node("small", evidence.quote));
+        item.append(node("p", entry.why));
+        if (entry.fix) item.append(node("p", `Fix: ${entry.fix}`));
+        group.append(item);
+      }
+      for (const strength of score.strengths) {
+        const item = node("div", undefined, "ledger-item");
+        item.append(node("strong", `${strength.check} · strength · lines ${strength.lines.join(", ")}`));
+        item.append(node("p", strength.why));
+        group.append(item);
+      }
+      section.append(group);
+    }
+    if (result.recommendations.length) {
+      section.append(node("h3", "Recommendations", "section-title"));
+      for (const recommendation of result.recommendations) section.append(node("p", recommendation, "analysis-copy"));
+    }
+    if (hasDetails || result.recommendations.length) content.append(section);
   }
 
   private renderComplexity(
@@ -411,7 +507,7 @@ export class AnalyzerUi {
   ): void {
     const section = node("section", undefined, "section");
     section.append(node("h2", "Complexity", "section-title"));
-    const lowScore = Math.min(...Object.values(result.scores)) <= threshold;
+    const lowScore = Math.min(...Object.values(result.scores).map(scoreValue)) <= threshold;
     const grid = node("div", undefined, "comparison");
     const rows = [
       ["Approach", "Your solution", result.suggested.approach, false],
@@ -437,7 +533,12 @@ export class AnalyzerUi {
     section.append(grid);
     const confidence = node("p", undefined, "confidence");
     confidence.append(node("span", undefined, "confidence-dot"));
-    confidence.append(document.createTextNode("LLM estimate · Suggested is LLM-claimed"));
+    const confidenceText = result.complexity.label === "agree"
+      ? "Static checks agree with the estimate"
+      : result.complexity.label === "disputed"
+        ? "Complexity estimate is disputed"
+        : "LLM-only complexity estimate";
+    confidence.append(document.createTextNode(confidenceText));
     section.append(confidence);
     if (lowScore) {
       section.append(button("Show suggested approach", () => {
@@ -459,47 +560,69 @@ export class AnalyzerUi {
     if (result.concepts.length) {
       const section = node("section", undefined, "section");
       section.append(node("h2", "Concepts", "section-title"));
-      for (const concept of result.concepts.slice(0, 5)) {
-        section.append(node("p", concept, "concept"));
+      for (const concept of result.concepts.slice(0, 3)) {
+        const item = node("div", undefined, "concept");
+        item.append(node("strong", concept.name));
+        item.append(node("span", concept.patternTag));
+        item.append(node("p", concept.why));
+        section.append(item);
       }
       content.append(section);
     }
   }
 
-  private renderDue(content: HTMLElement, view: PanelView, actions: UiActions): void {
+  private renderDue(content: HTMLElement, view: PanelView, _actions: UiActions): void {
     const now = Date.now();
     const due = view.reviews.filter((review) => review.due_at <= now);
-    const later = view.reviews.filter((review) => review.due_at > now);
-    if (!view.reviews.length) {
+    if (!due.length) {
       const empty = node("div", undefined, "empty");
       empty.append(node("strong", "Nothing due"));
-      empty.append(node("p", "Low scores come back here on their re-attempt date"));
+      empty.append(node("p", "Due and overdue re-attempts appear here"));
       content.append(empty);
       return;
     }
-    for (const [title, rows] of [["Due", due], ["Later", later]] as const) {
-      if (!rows.length) continue;
-      const section = node("section", undefined, "section");
-      section.append(node("h2", title, "section-title"));
-      for (const review of rows) {
-        const row = node("div", undefined, "review-row");
-        const main = node("div", undefined, "review-main");
-        main.append(node("strong", review.title || review.slug));
-        const dueLabel = review.due_at <= now ? shortAgo(review.due_at) : formatDate(review.due_at);
-        main.append(node("small", `${dueLabel} · score ${review.lowest_score}/10`));
-        row.append(main);
-        row.append(button("Open", () => actions.openProblem(review.slug), "button ghost small"));
-        if (review.hint) {
+    const section = node("section", undefined, "section");
+    section.append(node("h2", "Due", "section-title"));
+    for (const review of due) {
+      const row = node("div", undefined, "review-row");
+      const main = node("div", undefined, "review-main");
+      main.append(node("strong", review.title || review.slug));
+      main.append(node("small", `${shortAgo(review.due_at)} · score ${review.lowest_score}/10`));
+      row.append(main);
+      const link = node("a", "Open", "button ghost small review-link");
+      link.href = `https://leetcode.com/problems/${encodeURIComponent(review.slug)}/`;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      row.append(link);
+      section.append(row);
+
+      if (review.lowest_score <= view.settings.threshold) {
+        const source = view.results.find((result) =>
+          result.submission_id === review.submission_id || result.slug === review.slug);
+        const hintValues = source?.hints;
+        if (hintValues && Object.values(hintValues).some((text) => Boolean(text))) {
           const disclosure = node("details", undefined, "disclosure");
           disclosure.append(node("summary", "Hints"));
-          disclosure.append(node("p", review.hint));
-          section.append(row, disclosure);
-        } else {
-          section.append(row);
+          for (const [layer, label, text] of [
+            ["repeatedWork", "Repeated work", hintValues.repeatedWork],
+            ["bottleneck", "Bottleneck", hintValues.bottleneck],
+            ["structure", "Structure", hintValues.structure],
+          ] as const) {
+            if (!text) continue;
+            const rowHint = node("div", undefined, "hint-layer");
+            rowHint.append(button(`Reveal ${label.toLowerCase()}`, () => {
+              if (rowHint.querySelector("p")) return;
+              rowHint.append(node("p", `${label}: ${text}`));
+              rowHint.querySelector("button")?.remove();
+              dispatchHintRevealed(review.submission_id, layer);
+            }, "button ghost small"));
+            disclosure.append(rowHint);
+          }
+          section.append(disclosure);
         }
       }
-      content.append(section);
     }
+    content.append(section);
   }
 
   private renderHistory(content: HTMLElement, view: PanelView, actions: UiActions): void {
@@ -514,7 +637,7 @@ export class AnalyzerUi {
       row.setAttribute("aria-label", `Open analysis from ${formatDate(result.ts)}`);
       const main = node("span", undefined, "history-main");
       main.append(node("small", formatDate(result.ts)));
-      main.append(node("span", `${result.scores.quality} · ${result.scores.readability} · ${result.scores.concept}`, "history-scores mono"));
+      main.append(node("span", `${scoreValue(result.scores.quality)} · ${scoreValue(result.scores.readability)} · ${scoreValue(result.scores.concept)}`, "history-scores mono"));
       row.append(main);
       row.append(node("span", result.complexity.time, "mono"));
       row.addEventListener("click", () => actions.selectResult(result));
@@ -536,7 +659,13 @@ export class AnalyzerUi {
     section.append(this.settingSelect("Low-score threshold", Array.from({ length: 9 }, (_, i) => String(i + 1)), String(settings.threshold), (value) => {
       actions.updateSettings({ ...settings, threshold: Number(value) });
     }));
-    section.append(node("p", "Code is never saved in extension storage. It is sent to the configured server and Groq only after you click Analyze; Groq’s data-retention terms apply.", "privacy"));
+    section.append(this.settingToggle("Keep cited code quotes", settings.keepCode, (keepCode) => {
+      actions.updateSettings({ ...settings, keepCode });
+    }));
+    section.append(node("p", settings.keepCode
+      ? "Submitted source is never saved. Cited quote text is saved locally because you enabled this option."
+      : "Submitted source and cited quote text are not saved locally. Code is sent only after you click Analyze; Groq’s data-retention terms apply.",
+    "privacy"));
     content.append(section);
 
     const data = node("section", undefined, "section");
@@ -570,6 +699,18 @@ export class AnalyzerUi {
     }
     select.addEventListener("change", () => onChange(select.value));
     row.append(select);
+    return row;
+  }
+
+  private settingToggle(labelText: string, selected: boolean, onChange: (value: boolean) => void): HTMLElement {
+    const row = node("div", undefined, "setting");
+    const label = node("label", labelText);
+    const input = node("input");
+    input.type = "checkbox";
+    input.checked = selected;
+    input.setAttribute("aria-label", labelText);
+    input.addEventListener("change", () => onChange(input.checked));
+    row.append(label, input);
     return row;
   }
 }
